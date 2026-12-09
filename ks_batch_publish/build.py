@@ -116,17 +116,17 @@ a.inline { color: var(--accent); }
 
 <div class="card">
   <h2>📱 手机端安装与使用</h2>
-  <p class="hint" style="margin-bottom:10px">手机无法拖拽安装书签，用「复制代码 → 新建书签 → 粘贴」的方式：</p>
+  <p class="hint" style="margin-bottom:10px">手机无法拖拽安装，也不能保存超长代码书签。用下面的<b>短书签</b>（从线上加载脚本，地址很短，安卓可正常保存）：</p>
   <ol class="steps">
     <li>
-      <b>复制代码</b>：点击下面的按钮，复制工具代码。
-      <div style="margin-top:8px;"><button class="bookmarklet copy-btn" id="copy-main" type="button">📋 复制工具代码</button></div>
+      <b>复制短书签地址</b>：点击下面的按钮复制（只有几十个字符）。
+      <div style="margin-top:8px;"><button class="bookmarklet copy-btn" id="copy-main" type="button">📋 复制短书签地址</button></div>
     </li>
     <li>
       <b>新建书签</b>：用手机浏览器随便打开一个网页，点「收藏 / 加入书签」，名称填 <b>快手发布</b>。
     </li>
     <li>
-      <b>粘贴代码</b>：到收藏夹里<b>编辑刚收藏的这条书签</b>，把「网址 / 地址」整栏删空，粘贴刚复制的代码，保存。
+      <b>粘贴地址</b>：到收藏夹里<b>编辑刚收藏的这条书签</b>，把「网址 / 地址」整栏删空，粘贴刚复制的地址，保存。
     </li>
     <li>
       <b>登录快手</b>：用手机浏览器打开 <a class="inline" href="https://cp.kuaishou.com/article/manage/video?status=1&from=publish" target="_blank">快手创作平台</a> 并<b>登录</b>（用网页版，不是 App）。
@@ -135,25 +135,31 @@ a.inline { color: var(--accent); }
       <b>运行工具</b>：在创作平台页面点收藏夹里的「快手发布」书签，右下角弹出面板；选择<b>相册图片</b>、设置次数与间隔，点「开始发布」。
     </li>
   </ol>
-  <div class="hint">若浏览器不允许粘贴 <code>javascript:</code> 开头的地址，可改用 Firefox，或改用电脑端操作。</div>
+  <div class="hint">短书签需联网（首次会从线上加载脚本）。若浏览器不允许粘贴 <code>javascript:</code> 开头的地址，可改用 Firefox 或电脑端。</div>
 </div>
 
 <script type="text/plain" id="tool-src">__TOOL_SRC__</script>
 <script>
 (function () {
+  // 电脑端：内联完整脚本，完全离线
   var src = document.getElementById('tool-src').textContent;
-  var code = 'javascript:' + src;
+  var fullCode = 'javascript:' + src;
   var bk = document.getElementById('bk-main');
-  if (bk) bk.setAttribute('href', code);
+  if (bk) bk.setAttribute('href', fullCode);
+
+  // 手机端：短加载器，从线上拉取 tool.js（地址短，安卓可保存）
+  var shortCode = "javascript:(function(){var s=document.createElement('script');s.src='https://if-wannable.github.io/ks_batch_publish/tool.js?t='+Date.now();s.onload=function(){this.remove()};document.head.appendChild(s);})();";
+  var copyCode = shortCode;
+
   var btn = document.getElementById('copy-main');
   if (btn) btn.addEventListener('click', function () {
     function ok() { btn.textContent = '已复制 ✓ 去新建书签粘贴'; }
     function fail() { btn.textContent = '复制失败，请长按按钮复制'; }
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(code).then(ok, fail);
+      navigator.clipboard.writeText(copyCode).then(ok, fail);
     } else {
       var ta = document.createElement('textarea');
-      ta.value = code; ta.setAttribute('readonly', '');
+      ta.value = copyCode; ta.setAttribute('readonly', '');
       ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
       document.body.appendChild(ta); ta.select();
       try { document.execCommand('copy'); ok(); } catch (e) { fail(); }
