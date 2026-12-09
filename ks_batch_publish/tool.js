@@ -14,6 +14,9 @@
   }
   window.__KS_BATCH_STOP__ = false;
 
+  // 固定文案：用户不可修改，发布时始终使用此内容
+  var FIXED_CAPTION = '#星光大赏 #2026星光大赏 #贺峻霖';
+
   var HOST = location.hostname;
   if (!/(^|\.)kuaishou\.com$/.test(HOST)) {
     alert('请在快手创作平台（cp.kuaishou.com）已登录页面使用本工具。');
@@ -90,8 +93,8 @@
     '  <span id="ks-close" style="cursor:pointer;font-weight:700;padding:0 4px;">✕</span>',
     '</div>',
     '<div style="padding:12px 14px;overflow-y:auto;">',
-    '  <label style="display:block;font-size:12px;color:#6b7280;margin-bottom:4px;">作品描述 / 文案</label>',
-    '  <textarea id="ks-caption" placeholder="例如：#星光大赏 #2026星光大赏 #贺峻霖" style="width:100%;box-sizing:border-box;height:64px;resize:vertical;border:1px solid #d8dbe0;border-radius:8px;padding:8px;font:13px/1.5 inherit;outline:none;">#星光大赏 #2026星光大赏 #贺峻霖</textarea>',
+    '  <label style="display:block;font-size:12px;color:#6b7280;margin-bottom:4px;">作品描述 / 文案（固定，不可修改）</label>',
+    '  <textarea id="ks-caption" readonly style="width:100%;box-sizing:border-box;height:64px;resize:none;border:1px solid #d8dbe0;border-radius:8px;padding:8px;font:13px/1.5 inherit;outline:none;background:#f5f6f8;color:#4b5563;cursor:not-allowed;">#星光大赏 #2026星光大赏 #贺峻霖</textarea>',
     '  <label style="display:block;font-size:12px;color:#6b7280;margin:10px 0 4px;">图片（可多选，按顺序每轮轮换 1 张；手机端可选相册图片）</label>',
     '  <input id="ks-files" type="file" accept="image/*" multiple style="width:100%;font-size:12px;" />',
     '  <div id="ks-filelist" style="font-size:11px;color:#9aa0a8;margin-top:4px;">未选择图片</div>',
@@ -113,6 +116,7 @@
   document.body.appendChild(panel);
 
   var $ = function (id) { return document.getElementById(id); };
+  $('ks-caption').value = FIXED_CAPTION;
   var logEl = $('ks-log');
   function log(msg) {
     var line = '[' + nowShort() + '] ' + msg;
@@ -327,7 +331,7 @@
 
   // ---------- 主流程 ----------
   async function run() {
-    var caption = ($('ks-caption').value || '').trim();
+    var caption = FIXED_CAPTION;
     var times = parseInt($('ks-times').value, 10);
     var interval = parseInt($('ks-interval').value, 10);
     var jitter = parseInt($('ks-jitter').value, 10);
