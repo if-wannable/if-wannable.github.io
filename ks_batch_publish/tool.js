@@ -175,7 +175,7 @@
   }
 
   async function dropOnce(file) {
-    // 收集可见、包含"拖拽图片"文案的容器；越靠后越可能是内层绑定 drop 的节点
+    // 只挑"最内层"的 drag 区域派发一次，避免在多个祖先容器上重复 drop 触发多份上传
     var cands = [];
     var all = document.querySelectorAll('section,div');
     for (var i = 0; i < all.length; i++) {
@@ -185,40 +185,54 @@
       if (!visible(el)) continue;
       var r = el.getBoundingClientRect();
       if (r.width < 100) continue;
-      cands.push(el);
+      cands.push({ el: el, area: r.width * r.height, depth: (function (n) { var d = 0; while (n) { d++; n = n.parentElement; } return d; })(el) });
     }
     if (!cands.length) return false;
+    // 取最深（最内层）的那个，drop 会冒泡到它自己的监听器
+    cands.sort(function (a, b) { return b.depth - a.depth; });
+    var target = cands[0].el;
 
     var dt = new DataTransfer();
     dt.items.add(new File([file], file.name, { type: file.type || 'image/png' }));
-
-    // 从内层（后）到外层（前）依次派发；drop 会冒泡到祖先的监听器
-    for (var k = cands.length - 1; k >= 0; k--) {
-      var target = cands[k];
-      var types = ['dragenter', 'dragover', 'drop'];
-      for (var j = 0; j < types.length; j++) {
-        try {
-          target.dispatchEvent(new DragEvent(types[j], { bubbles: true, cancelable: true, dataTransfer: dt }));
-        } catch (e) {}
-      }
-      await sleep(700);
-      if (uploadStarted()) return true;
+    var types = ['dragenter', 'dragover', 'drop'];
+    for (var j = 0; j < types.length; j++) {
+      try {
+        target.dispatchEvent(new DragEvent(types[j], { bubbles: true, cancelable: true, dataTransfer: dt }));
+      } catch (e) {}
     }
-    return false;
+    await sleep(900);
+    return uploadStarted();
   }
 
   async function dropImage(file) {
-    // 最多重试 3 轮；仍不行则明确报错，避免无意义干等
+    // 只在"完全没开始"时才重试，避免重复上传
     for (var attempt = 1; attempt <= 3; attempt++) {
+      if (uploadStarted()) return true;
       if (await dropOnce(file)) return true;
       log('   上传未触发，重试 ' + attempt + '/3...');
-      await sleep(800);
+      await sleep(1000);
     }
     throw new Error('图片上传未触发（合成拖拽未命中），请手动点一次「上传图片」后再重试');
   }
 
   function isUploading() {
     return /上传中|正在上传|处理中/.test(document.body.innerText || '');
+  }
+  // 上传真正"完成"的判定：编辑器已出现图片且不再处于上传中，并拿到可用缩略图/图片
+  function uploadDone() {
+    var body = document.body.innerText || '';
+    var hasEditor = body.indexOf('作品描述') >= 0 && body.indexOf('发布设置') >= 0;
+    if (!hasEditor) return false;
+    if (/上传中|正在上传|处理中/.test(body)) return false;
+    return thumbCount() >= 1;
+  }
+  // 识别"卡住/失败"信号（上传进度为 0%、失败提示、上限提示等）
+  function uploadStuckOrFailed() {
+    var body = document.body.innerText || '';
+    if (/上传失败|重新上传失败|超出|已达.*上限|发布已达上限|操作过于频繁|请稍后重试/.test(body)) return true;
+    // 进度一直是 0%、且出现"重新上传"按钮，通常表示卡死
+    if (/上传中\s*0\/\d/.test(body) && /重新上传/.test(body)) return true;
+    return false;
   }
   function thumbCount() {
     var imgs = document.querySelectorAll('img');
@@ -235,20 +249,31 @@
     timeout = timeout || 90000;
     var start = Date.now();
     var lastRetry = 0;
+    var stuckSince = 0;
     while (Date.now() - start < timeout) {
       if (window.__KS_BATCH_STOP__) throw new Error('已停止');
-      var body = document.body.innerText || '';
-      var hasEditor = body.indexOf('作品描述') >= 0 && body.indexOf('发布设置') >= 0;
-      if (hasEditor && !isUploading() && thumbCount() >= 1) return true;
-      // 自愈：若已过 8 秒仍看不到任何上传迹象，再补触发一次
+      if (uploadDone()) return true;
+
       var elapsed = Date.now() - start;
+
+      // 失败/上限/卡死信号：连续出现超过 6 秒即明确报错，不再干等到超时
+      if (uploadStuckOrFailed()) {
+        if (!stuckSince) stuckSince = elapsed;
+        if (elapsed - stuckSince > 6000) {
+          throw new Error('图片上传卡住或被拒绝（可能：图片过大、当日发布已达上限、或网络异常）。请检查后在右键面板重试');
+        }
+      } else {
+        stuckSince = 0;
+      }
+
+      // 自愈：若完全没开始上传（无编辑器且无上传中），补触发一次
       if (file && !uploadStarted() && elapsed > 8000 && elapsed - lastRetry > 8000) {
         lastRetry = elapsed;
         try { log('   上传仍未开始，自动补触发…'); await dropOnce(file); } catch (e) {}
       }
       await sleep(500);
     }
-    throw new Error('等待图片上传完成超时');
+    throw new Error('等待图片上传完成超时（90秒）');
   }
 
   function findCaptionEditor() {

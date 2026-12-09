@@ -281,40 +281,54 @@ a.inline { color: var(--accent); }
       if (!visible(el)) continue;
       var r = el.getBoundingClientRect();
       if (r.width < 100) continue;
-      cands.push(el);
+      cands.push({ el: el, area: r.width * r.height, depth: (function (n) { var d = 0; while (n) { d++; n = n.parentElement; } return d; })(el) });
     }
     if (!cands.length) return false;
 
+    cands.sort(function (a, b) { return b.depth - a.depth; });
+    var target = cands[0].el;
+
     var dt = new DataTransfer();
     dt.items.add(new File([file], file.name, { type: file.type || 'image/png' }));
-
-
-    for (var k = cands.length - 1; k >= 0; k--) {
-      var target = cands[k];
-      var types = ['dragenter', 'dragover', 'drop'];
-      for (var j = 0; j < types.length; j++) {
-        try {
-          target.dispatchEvent(new DragEvent(types[j], { bubbles: true, cancelable: true, dataTransfer: dt }));
-        } catch (e) {}
-      }
-      await sleep(700);
-      if (uploadStarted()) return true;
+    var types = ['dragenter', 'dragover', 'drop'];
+    for (var j = 0; j < types.length; j++) {
+      try {
+        target.dispatchEvent(new DragEvent(types[j], { bubbles: true, cancelable: true, dataTransfer: dt }));
+      } catch (e) {}
     }
-    return false;
+    await sleep(900);
+    return uploadStarted();
   }
 
   async function dropImage(file) {
 
     for (var attempt = 1; attempt <= 3; attempt++) {
+      if (uploadStarted()) return true;
       if (await dropOnce(file)) return true;
       log('   上传未触发，重试 ' + attempt + '/3...');
-      await sleep(800);
+      await sleep(1000);
     }
     throw new Error('图片上传未触发（合成拖拽未命中），请手动点一次「上传图片」后再重试');
   }
 
   function isUploading() {
     return /上传中|正在上传|处理中/.test(document.body.innerText || '');
+  }
+
+  function uploadDone() {
+    var body = document.body.innerText || '';
+    var hasEditor = body.indexOf('作品描述') >= 0 && body.indexOf('发布设置') >= 0;
+    if (!hasEditor) return false;
+    if (/上传中|正在上传|处理中/.test(body)) return false;
+    return thumbCount() >= 1;
+  }
+
+  function uploadStuckOrFailed() {
+    var body = document.body.innerText || '';
+    if (/上传失败|重新上传失败|超出|已达.*上限|发布已达上限|操作过于频繁|请稍后重试/.test(body)) return true;
+
+    if (/上传中\s*0\/\d/.test(body) && /重新上传/.test(body)) return true;
+    return false;
   }
   function thumbCount() {
     var imgs = document.querySelectorAll('img');
@@ -331,20 +345,31 @@ a.inline { color: var(--accent); }
     timeout = timeout || 90000;
     var start = Date.now();
     var lastRetry = 0;
+    var stuckSince = 0;
     while (Date.now() - start < timeout) {
       if (window.__KS_BATCH_STOP__) throw new Error('已停止');
-      var body = document.body.innerText || '';
-      var hasEditor = body.indexOf('作品描述') >= 0 && body.indexOf('发布设置') >= 0;
-      if (hasEditor && !isUploading() && thumbCount() >= 1) return true;
+      if (uploadDone()) return true;
 
       var elapsed = Date.now() - start;
+
+
+      if (uploadStuckOrFailed()) {
+        if (!stuckSince) stuckSince = elapsed;
+        if (elapsed - stuckSince > 6000) {
+          throw new Error('图片上传卡住或被拒绝（可能：图片过大、当日发布已达上限、或网络异常）。请检查后在右键面板重试');
+        }
+      } else {
+        stuckSince = 0;
+      }
+
+
       if (file && !uploadStarted() && elapsed > 8000 && elapsed - lastRetry > 8000) {
         lastRetry = elapsed;
         try { log('   上传仍未开始，自动补触发…'); await dropOnce(file); } catch (e) {}
       }
       await sleep(500);
     }
-    throw new Error('等待图片上传完成超时');
+    throw new Error('等待图片上传完成超时（90秒）');
   }
 
   function findCaptionEditor() {
