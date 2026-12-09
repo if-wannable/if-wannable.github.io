@@ -48,50 +48,50 @@ a.inline { color: var(--accent); }
 <p class="subtitle">书签小工具 · 复用当前浏览器登录态 · 无需输入 Cookie · 完全离线自包含</p>
 
 <div class="card">
-  <h2>使用方法</h2>
+  <h2>💻 电脑端安装与使用</h2>
   <ol class="steps">
-    <li>把下面的按钮<b>拖到浏览器书签栏</b>：
-      <div style="margin-top:8px;"><a class="bookmarklet" id="bk-main" href="javascript:void 0">📤 快手图文批量发布</a></div>
-      <div class="hint">（如果书签栏没显示，按 <b>Cmd+Shift+B</b> 或 <b>Ctrl+Shift+B</b>）</div>
+    <li>
+      <b>先显示书签栏</b>：按 <b>Cmd+Shift+B</b>（Mac）或 <b>Ctrl+Shift+B</b>（Windows），让浏览器顶部出现书签栏。
     </li>
-    <li>打开 <a class="inline" href="https://cp.kuaishou.com/article/manage/video?status=1&from=publish" target="_blank">快手创作平台</a>，确认<b>已登录</b>。</li>
-    <li>在创作平台页面点击书签栏的 <b>「📤 快手图文批量发布」</b>，右下角出现操作面板。</li>
-    <li>填写文案、选择图片（可多选）、设置<b>发布次数</b>和<b>间隔秒数</b>，点「开始发布」。</li>
+    <li>
+      <b>安装书签</b>：用鼠标按住下面的按钮，<b>拖到浏览器的书签栏</b>后松手。
+      <div style="margin-top:8px;"><a class="bookmarklet" id="bk-main" href="javascript:void 0">📤 快手图文批量发布</a></div>
+      <div class="hint">松手后书签栏会多出一条「📤 快手图文批量发布」，即安装成功。</div>
+    </li>
+    <li>
+      <b>登录快手</b>：打开 <a class="inline" href="https://cp.kuaishou.com/article/manage/video?status=1&from=publish" target="_blank">快手创作平台</a>，确认右上角是<b>已登录</b>状态。
+    </li>
+    <li>
+      <b>运行工具</b>：在创作平台页面，点击书签栏里的 <b>「📤 快手图文批量发布」</b>，右下角会弹出操作面板。
+    </li>
+    <li>
+      <b>开始发布</b>：在面板里选择图片（可多选，按顺序每轮轮换）、设置<b>发布次数</b>与<b>间隔</b>，点「开始发布」即可。文案已固定，无需填写。
+    </li>
   </ol>
 </div>
 
 <div class="card">
-  <h2>手机 / 无法拖拽时</h2>
-  <p class="hint" style="margin-bottom:10px">用「复制代码 → 新建书签 → 粘贴地址」的方式安装：</p>
+  <h2>📱 手机端安装与使用</h2>
+  <p class="hint" style="margin-bottom:10px">手机无法拖拽安装书签，用「复制代码 → 新建书签 → 粘贴」的方式：</p>
   <ol class="steps">
-    <li>点击 <button class="bookmarklet copy-btn" id="copy-main" type="button">📋 复制工具代码</button></li>
-    <li>打开浏览器随便一个网页，点「收藏 / 加入书签」，名称填 <b>快手发布</b>。</li>
-    <li>编辑刚收藏的书签，把「网址 / 地址」整段删掉，粘贴刚复制的代码，保存。</li>
-    <li>打开快手创作平台并登录，点该书签即可运行。</li>
+    <li>
+      <b>复制代码</b>：点击下面的按钮，复制工具代码。
+      <div style="margin-top:8px;"><button class="bookmarklet copy-btn" id="copy-main" type="button">📋 复制工具代码</button></div>
+    </li>
+    <li>
+      <b>新建书签</b>：用手机浏览器随便打开一个网页，点「收藏 / 加入书签」，名称填 <b>快手发布</b>。
+    </li>
+    <li>
+      <b>粘贴代码</b>：到收藏夹里<b>编辑刚收藏的这条书签</b>，把「网址 / 地址」整栏删空，粘贴刚复制的代码，保存。
+    </li>
+    <li>
+      <b>登录快手</b>：用手机浏览器打开 <a class="inline" href="https://cp.kuaishou.com/article/manage/video?status=1&from=publish" target="_blank">快手创作平台</a> 并<b>登录</b>（用网页版，不是 App）。
+    </li>
+    <li>
+      <b>运行工具</b>：在创作平台页面点收藏夹里的「快手发布」书签，右下角弹出面板；选择<b>相册图片</b>、设置次数与间隔，点「开始发布」。
+    </li>
   </ol>
-  <div class="hint">若浏览器禁止粘贴 <code>javascript:</code> 开头的地址，可改用 Firefox 或电脑端。</div>
-</div>
-
-<div class="card">
-  <h2>功能说明</h2>
-  <ul class="features">
-    <li><b>零 Cookie</b>：直接复用当前页面已登录状态，Cookie 不离开浏览器</li>
-    <li><b>完全离线</b>：脚本已内嵌在书签里，不依赖任何网络文件</li>
-    <li><b>图文发布</b>：合成拖拽注入官方上传区，走官方流程，不调用私有接口</li>
-    <li><b>多图轮换</b>：一次选多张图片，每轮按顺序轮换发布</li>
-    <li><b>发布次数 / 间隔</b>：自定义循环次数与每轮间隔秒数</li>
-    <li><b>上传完成校验 + 自愈</b>：确认上传完成才发布，未触发会自动补触发，避免空图/干等</li>
-    <li><b>可随时停止</b>：面板「停止」立即中断，再点书签可关闭面板</li>
-  </ul>
-</div>
-
-<div class="card">
-  <h2>注意事项</h2>
-  <ul class="features">
-    <li>请只在<b>本人账号</b>、且合法合规的前提下使用；频繁发布可能触发平台风控</li>
-    <li>发布的是<b>图文</b>作品；封面使用默认首图</li>
-    <li>若某轮失败，查看面板日志原因后重新点击书签即可</li>
-  </ul>
+  <div class="hint">若浏览器不允许粘贴 <code>javascript:</code> 开头的地址，可改用 Firefox，或改用电脑端操作。</div>
 </div>
 
 <script type="text/plain" id="tool-src">/* 快手图文批量发布 - bookmarklet 注入脚本
