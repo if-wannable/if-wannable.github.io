@@ -600,6 +600,34 @@
   }
 
   // ---------- 主流程 ----------
+  function isLoadFailed() {
+    var body = document.body.innerText || '';
+    return /应用加载失败|请刷新重试/.test(body);
+  }
+
+  // 判断当前页面是否"脏/异常"
+  function pageNeedsReload() {
+    if (isLoadFailed()) return true;
+    if (inEditorState()) return true;
+    var hasTab = !!findTuwenTab();
+    if (!hasTuwenDropArea() && !hasTab && (document.body.innerText || '').indexOf('作品描述') < 0) return true;
+    return false;
+  }
+
+  // 用"点首页 → 发布作品 → 切图文"重置 SPA 状态（等价于用户手动刷新，但不丢脚本/面板）
+  async function softResetToPublish() {
+    log('   页面状态异常，正在自愈（首页→发布作品）…');
+    // 1) 点侧边栏"首页"
+    var home = findByText(/^首页$/);
+    if (home) { home.click(); await sleep(1500); }
+    // 2) 回"发布作品"
+    var nav = findByText(/^发布作品$/);
+    if (nav) { nav.click(); await sleep(1800); }
+    // 3) 切到"上传图文"
+    try { await ensurePublishTab(); } catch (e) {}
+    return hasTuwenDropArea();
+  }
+
   async function run() {
     var caption = FIXED_CAPTION;
     var times = parseInt($('ks-times').value, 10);
@@ -612,10 +640,16 @@
     if (isNaN(jitter) || jitter < 0) jitter = 0;
 
     function randDelay() {
-      // 在 [interval-jitter, interval+jitter] 内随机，最小 1 秒
       var lo = Math.max(1, interval - jitter);
       var hi = Math.max(1, interval + jitter);
       return lo + Math.random() * (hi - lo);
+    }
+
+    function stopWithLoadFail(done) {
+      setRunning(false);
+      log('✗ 页面提示「应用加载失败，请刷新重试」，此时页面已卡死无法点击。');
+      log('   请手动刷新页面（Cmd+Shift+R / Ctrl+Shift+R），刷新后重新点书签再点开始。');
+      log('   已完成 ' + done + ' 次，刷新后可继续发布剩余的。');
     }
 
     setRunning(true);
@@ -624,6 +658,19 @@
     var ok = 0, fail = 0;
     for (var n = 0; n < times; n++) {
       if (window.__KS_BATCH_STOP__) break;
+
+      // 1) 应用加载失败：页面卡死、点不动 → 立即提示刷新并停止
+      if (isLoadFailed()) {
+        stopWithLoadFail(ok);
+        return;
+      }
+
+      // 2) 编辑态卡住（侧边栏还能点）：用首页→发布作品软重置
+      if (inEditorState()) {
+        await softResetToPublish();
+        if (isLoadFailed()) { stopWithLoadFail(ok); return; }
+      }
+
       var file = files[n % files.length];
       try {
         await publishOnce(file, caption);
@@ -631,13 +678,20 @@
         log('进度 ' + (n + 1) + '/' + times + ' 成功');
       } catch (e) {
         fail++;
-        log('✗ 第 ' + (n + 1) + ' 次失败：' + (e && e.message ? e.message : e));
+        var emsg = (e && e.message) ? e.message : String(e);
+        log('✗ 第 ' + (n + 1) + ' 次失败：' + emsg);
       }
+
+      // 本轮结束后若已「应用加载失败」，立即提示刷新并停止
+      if (isLoadFailed()) {
+        stopWithLoadFail(ok);
+        return;
+      }
+
       if (n < times - 1 && !window.__KS_BATCH_STOP__) {
         var wait = randDelay();
         log('等待 ' + wait.toFixed(1) + ' 秒...');
         await sleep(Math.round(wait * 1000));
-        // 回到发布页准备下一轮
         try {
           var nav = findByText(/^发布作品$/);
           if (nav) { nav.click(); await sleep(1200); }
