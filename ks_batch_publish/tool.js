@@ -23,6 +23,69 @@
     return;
   }
 
+  // ---------- 网络拦截：记录发布/验证接口的真实结果 ----------
+  // 仅在当前注入时挂一次，记录最近一次 publish/submit 的返回。
+  window.__KS_LAST_PUBLISH__ = null;
+  window.__KS_LAST_VERIFY__ = null;
+  (function hookNet() {
+    if (window.__KS_NET_HOOKED__) return;
+    window.__KS_NET_HOOKED__ = true;
+
+    function isPublish(u) { return /\/atlas\/pc\/publish\/submit/.test(u); }
+    function isVerify(u) { return /(verify|captcha|security|challenge|passport|risk)/i.test(u) && /kuaishou\.com/.test(u); }
+
+    function record(kind, url, text) {
+      var data = null;
+      try { data = JSON.parse(text); } catch (e) {}
+      if (kind === 'publish') {
+        window.__KS_LAST_PUBLISH__ = { t: Date.now(), url: url, data: data, raw: (text || '').slice(0, 300) };
+      } else {
+        window.__KS_LAST_VERIFY__ = { t: Date.now(), url: url, data: data, raw: (text || '').slice(0, 300) };
+      }
+    }
+
+    // hook fetch
+    var _fetch = window.fetch;
+    if (_fetch) {
+      window.fetch = function () {
+        var args = arguments;
+        var url = (typeof args[0] === 'string') ? args[0] : (args[0] && args[0].url) || '';
+        return _fetch.apply(this, args).then(function (resp) {
+          try {
+            var u = url || (resp && resp.url) || '';
+            if (isPublish(u) || isVerify(u)) {
+              var clone = resp.clone();
+              clone.text().then(function (txt) { record(isPublish(u) ? 'publish' : 'verify', u, txt); }).catch(function () {});
+            }
+          } catch (e) {}
+          return resp;
+        });
+      };
+    }
+
+    // hook XHR
+    var _open = XMLHttpRequest.prototype.open;
+    var _send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.__ks_url = url;
+      return _open.apply(this, arguments);
+    };
+    XMLHttpRequest.prototype.send = function () {
+      var xhr = this;
+      try {
+        xhr.addEventListener('load', function () {
+          try {
+            var u = xhr.__ks_url || xhr.responseURL || '';
+            if (isPublish(u) || isVerify(u)) {
+              record(isPublish(u) ? 'publish' : 'verify', u, xhr.responseText);
+            }
+          } catch (e) {}
+        });
+      } catch (e) {}
+      return _send.apply(this, arguments);
+    };
+  })();
+
   // ---------- 工具函数 ----------
   function sleep(ms) {
     return new Promise(function (res) {
@@ -331,6 +394,44 @@
     return best;
   }
 
+  // 解析发布结果：成功 / 明确失败原因 / 需要验证
+  function describePublishFailure(rec) {
+    if (!rec || !rec.data) return null;
+    var data = rec.data;
+    var code = data.result;
+    var msg = (data.message || '').toString();
+    if (code === 1) return { ok: true, msg: msg || '成功' };
+    // 常见明确原因
+    if (/额度|上限|次数/.test(msg) || code === 10001) {
+      return { ok: false, reason: '当日发布额度已用完（作品发布额度不足）。请次日再试，或减少发布次数。', code: code, msg: msg };
+    }
+    if (/验证|扫码|安全|风控|captcha|verify/i.test(msg) || /verify|captcha|security|challenge/i.test(rec.url || '')) {
+      return { ok: false, reason: '需要扫码/安全验证。请到页面手动完成验证后，再重新点开始。', code: code, msg: msg };
+    }
+    if (/频繁|稍后|重试|限流/.test(msg)) {
+      return { ok: false, reason: '操作过于频繁或被限流，请稍后再试。', code: code, msg: msg };
+    }
+    return { ok: false, reason: '发布失败：' + (msg || ('返回码 ' + code)), code: code, msg: msg };
+  }
+
+  // 从页面文案里找失败/验证信号（接口没抓到时的兜底）
+  function scanPageState() {
+    var body = document.body.innerText || '';
+    var hasVerify = !!document.querySelector('iframe[src*="verify"], iframe[src*="captcha"], [class*=verify],[class*=captcha],[class*=Verify]');
+    var toastLines = [];
+    var nodes = document.querySelectorAll('[class*=toast],[class*=Toast],[class*=message],[class*=Message],[class*=notice],[class*=Notice]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        var t = (el.innerText || '').trim();
+        if (t && t.length < 120) toastLines.push(t);
+      }
+    }
+    var joined = toastLines.join(' | ');
+    return { body: body, hasVerify: hasVerify, toast: joined };
+  }
+
   async function publishOnce(file, caption) {
     log('→ 进入图文上传');
     await ensurePublishTab();
@@ -340,18 +441,53 @@
     log('→ 图片上传完成，填写文案');
     var got = await fillCaption(caption);
     log('   文案：' + got);
-    // 发布前二次确认
     if (thumbCount() < 1) throw new Error('发布前未检测到图片，已中止本次');
+
     log('→ 点击发布');
+    window.__KS_LAST_PUBLISH__ = null;
+    window.__KS_LAST_VERIFY__ = null;
     var btn = await waitFor(function () { return findPublishButton(); }, 10000);
     btn.click();
-    // 等待发布完成：路由跳转 or 成功提示
-    await waitFor(function () {
-      var u = location.href;
-      var body = document.body.innerText || '';
-      return /article\/manage\/video/.test(u) || /发布成功|正在审核|审核中/.test(body);
-    }, 30000, 500);
-    log('✓ 本次发布已提交');
+
+    // 等待三类结果之一：跳转成功 / 接口返回 / 页面失败或验证信号
+    var start = Date.now();
+    var settle = null;
+    while (Date.now() - start < 30000) {
+      if (window.__KS_BATCH_STOP__) throw new Error('已停止');
+
+      // 1) 成功跳转
+      if (/article\/manage\/video/.test(location.href)) {
+        log('✓ 本次发布已提交（已跳转作品管理）');
+        return;
+      }
+
+      // 2) 接口结果
+      var rec = window.__KS_LAST_PUBLISH__;
+      if (rec && rec.data) {
+        var d = describePublishFailure(rec);
+        if (d && d.ok) {
+          log('✓ 本次发布已提交');
+          return;
+        }
+        if (d && !d.ok) {
+          throw new Error(d.reason);
+        }
+      }
+
+      // 3) 验证弹层
+      var st = scanPageState();
+      if (st.hasVerify || (window.__KS_LAST_VERIFY__ && window.__KS_LAST_VERIFY__.data)) {
+        throw new Error('需要扫码/安全验证。请在页面完成验证后，再重新点「开始发布」。');
+      }
+      // 4) 页面 toast 明确失败
+      if (/发布失败|额度不足|额度已|超出|已达.*上限|验证|频繁|稍后重试/.test(st.toast)) {
+        var reason = st.toast.match(/[^|]*(?:失败|额度|上限|验证|频繁|稍后)[^|]*/);
+        throw new Error('发布失败：' + (reason ? reason[0].trim() : st.toast.slice(0, 60)));
+      }
+
+      await sleep(600);
+    }
+    throw new Error('发布无响应（30秒未跳转、未收到结果）。可能网络异常或页面卡住，请检查页面后重试。');
   }
 
   // ---------- 主流程 ----------
