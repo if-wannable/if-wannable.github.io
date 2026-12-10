@@ -209,21 +209,104 @@
   });
 
   // ---------- 页面操作 ----------
+  // 精确找到可点击的"上传图文"标签（ant-tabs-tab-btn 优先）
+  function findTuwenTab() {
+    // 1) 优先 antd tabs 的按钮
+    var btns = document.querySelectorAll('.ant-tabs-tab-btn, .ant-tabs-tab');
+    for (var i = 0; i < btns.length; i++) {
+      if ((btns[i].innerText || '').trim() === '上传图文' && visible(btns[i])) return btns[i];
+    }
+    // 2) 兜底：文本精确为"上传图文"且可见的最小元素
+    var all = document.querySelectorAll('div,span,li,a,button');
+    var best = null;
+    for (var j = 0; j < all.length; j++) {
+      var el = all[j];
+      if ((el.innerText || '').trim() !== '上传图文') continue;
+      if (!visible(el)) continue;
+      if (!best || el.getBoundingClientRect().width < best.getBoundingClientRect().width) best = el;
+    }
+    return best;
+  }
+
+  function hasTuwenDropArea() {
+    var body = document.body.innerText || '';
+    return body.indexOf('拖拽图片到此或点击上传') >= 0;
+  }
+  // 是否处于"已上传图片的图文编辑态"（没有空上传区，但出现了编辑表单）
+  function inEditorState() {
+    var body = document.body.innerText || '';
+    var hasEditor = body.indexOf('作品描述') >= 0 && body.indexOf('发布设置') >= 0;
+    var hasPublish = !!document.querySelector('div._button-primary_3a3lq_60');
+    return hasEditor && hasPublish && !hasTuwenDropArea();
+  }
+
+  // 等待"图文空上传区"出现；期间每轮检测弹窗（上限/验证），命中立即抛出明确原因
+  async function waitDropAreaOrBlocker(timeout) {
+    timeout = timeout || 8000;
+    var start = Date.now();
+    while (Date.now() - start < timeout) {
+      if (window.__KS_BATCH_STOP__) throw new Error('已停止');
+      checkModalBlocker();
+      if (hasTuwenDropArea()) return true;
+      await sleep(300);
+    }
+    return false;
+  }
+
   async function ensurePublishTab() {
-    // 已在上传页则直接确认图文标签
-    var tab = findByText(/^上传图文$/);
+    // 已经处于干净的图文上传区，直接返回
+    if (hasTuwenDropArea()) return true;
+
+    // 处于"图文编辑态"（已选图/已填文案）：清空重来，回到干净上传区
+    if (inEditorState()) {
+      log('   检测到已在图文编辑页，先清空以重新上传…');
+      // 精确找"清空并重新上传"的最小可点击元素
+      var clearBtn = null;
+      var cands = document.querySelectorAll('div,span,button,a');
+      for (var ci = 0; ci < cands.length; ci++) {
+        var ce = cands[ci];
+        if ((ce.innerText || '').trim() !== '清空并重新上传' || !visible(ce)) continue;
+        if (!clearBtn || ce.getBoundingClientRect().width < clearBtn.getBoundingClientRect().width) clearBtn = ce;
+      }
+      if (clearBtn) {
+        clearBtn.click();
+        // 轮询等待弹窗出现（上限/验证），最多 5 秒
+        var modalStart = Date.now();
+        while (Date.now() - modalStart < 5000) {
+          await sleep(300);
+          checkModalBlocker();
+        }
+        // 普通确认框
+        var confirm = findByText(/^确定$|^确 认$/);
+        if (confirm) { confirm.click(); await sleep(800); }
+        checkModalBlocker();
+      }
+      // 等回到空上传区（期间检测弹窗，命中即明确报错）
+      if (await waitDropAreaOrBlocker(6000)) return true;
+    }
+
+    // 已在发布页但停在"上传视频"标签：点"上传图文"切换
+    var tab = findTuwenTab();
     if (!tab) {
-      // 尝试通过侧边栏"发布作品"进入
       var nav = findByText(/^发布作品$/);
       if (nav) { nav.click(); await sleep(1500); }
-      tab = await waitFor(function () { return findByText(/^上传图文$/); }, 15000);
+      await waitFor(function () { return findTuwenTab(); }, 15000);
+      tab = findTuwenTab();
     }
-    tab.click();
-    await sleep(600);
-    // 确认出现上传区域
-    return await waitFor(function () {
-      return findByText(/拖拽图片到此或点击上传/);
-    }, 15000);
+    if (!tab) throw new Error('未找到「上传图文」入口，请确认已进入发布页');
+
+    var clickTarget = tab;
+    if (tab.classList && tab.classList.contains('ant-tabs-tab')) {
+      var inner = tab.querySelector('.ant-tabs-tab-btn');
+      if (inner) clickTarget = inner;
+    }
+    clickTarget.click();
+    await sleep(700);
+
+    if (await waitDropAreaOrBlocker(8000)) return true;
+    try { clickTarget.click(); } catch (e2) {}
+    if (await waitDropAreaOrBlocker(8000)) return true;
+    throw new Error('未能进入图文上传区（页面可能异常或已被限制）。请刷新发布页后重试。');
   }
 
   function fileToDataUrlBlob(file) { return file; }
@@ -316,6 +399,9 @@
     while (Date.now() - start < timeout) {
       if (window.__KS_BATCH_STOP__) throw new Error('已停止');
       if (uploadDone()) return true;
+
+      // 弹窗阻断（上传上限/验证）——命中立即明确报错
+      checkModalBlocker();
 
       var elapsed = Date.now() - start;
 
@@ -415,6 +501,28 @@
   }
 
   // 从页面文案里找失败/验证信号（接口没抓到时的兜底）
+  // 检测可见弹窗中的阻断信息（上传上限/发布上限/需验证等），命中则抛出明确原因
+  function checkModalBlocker() {
+    var modals = document.querySelectorAll('[class*=modal],[class*=Modal],[class*=dialog],[class*=Dialog],[class*=confirm],[class*=Confirm],[class*=ant-modal]');
+    var texts = [];
+    for (var i = 0; i < modals.length; i++) {
+      var el = modals[i];
+      var r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        var t = (el.innerText || '').trim();
+        if (t) texts.push(t);
+      }
+    }
+    var joined = texts.join(' | ');
+    if (!joined) return;
+    if (/上传.*上限|发布.*上限|已达今日|额度不足|作品发布额度/.test(joined)) {
+      throw new Error('当日发布/上传额度已达上限（页面提示："' + (joined.match(/[^|\n]*(上限|额度)[^|\n]*/) || [joined.slice(0, 40)])[0].trim() + '"）。请次日再试。');
+    }
+    if (/验证|扫码|安全|风控/.test(joined)) {
+      throw new Error('需要扫码/安全验证，请在页面手动完成后重试。');
+    }
+  }
+
   function scanPageState() {
     var body = document.body.innerText || '';
     var hasVerify = !!document.querySelector('iframe[src*="verify"], iframe[src*="captcha"], [class*=verify],[class*=captcha],[class*=Verify]');
@@ -475,6 +583,7 @@
       }
 
       // 3) 验证弹层
+      checkModalBlocker();
       var st = scanPageState();
       if (st.hasVerify || (window.__KS_LAST_VERIFY__ && window.__KS_LAST_VERIFY__.data)) {
         throw new Error('需要扫码/安全验证。请在页面完成验证后，再重新点「开始发布」。');

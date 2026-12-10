@@ -100,7 +100,7 @@ a.inline { color: var(--accent); }
     <li>
       <b>安装书签</b>：用鼠标按住下面的按钮，<b>拖到浏览器的书签栏</b>后松手。
       <div style="margin-top:8px;"><a class="bookmarklet" id="bk-main" href="javascript:void 0">📤 快手图文批量发布</a></div>
-      <div class="hint">松手后书签栏会多出一条「📤 快手图文批量发布」，即安装成功。</div>
+      <div class="hint">松手后书签栏会多出一条「📤 快手图文批量发布」，即安装成功。这是<b>动态链接书签</b>：以后作者更新工具，你无需重新拖拽，点一下自动用最新版。</div>
     </li>
     <li>
       <b>登录快手</b>：打开 <a class="inline" href="https://cp.kuaishou.com/article/manage/video?status=1&from=publish" target="_blank">快手创作平台</a>，确认右上角是<b>已登录</b>状态。
@@ -138,17 +138,13 @@ a.inline { color: var(--accent); }
   <div class="hint">短书签需联网（首次会从线上加载脚本）。若浏览器不允许粘贴 <code>javascript:</code> 开头的地址，可改用 Firefox 或电脑端。</div>
 </div>
 
-<script type="text/plain" id="tool-src">__TOOL_SRC__</script>
 <script>
 (function () {
-  // 电脑端：内联完整脚本，完全离线
-  var src = document.getElementById('tool-src').textContent;
-  var fullCode = 'javascript:' + src;
-  var bk = document.getElementById('bk-main');
-  if (bk) bk.setAttribute('href', fullCode);
-
-  // 手机端：短加载器，从线上拉取 tool.js（地址短，安卓可保存）
+  // 电脑端与手机端都用"短加载器"动态书签：每次点击从线上拉取最新 tool.js，
+  // 作者更新后无需重新拖拽/重装，自动用最新版。
   var shortCode = "javascript:(function(){var s=document.createElement('script');s.src='https://if-wannable.github.io/ks_batch_publish/tool.js?t='+Date.now();s.onload=function(){this.remove()};document.head.appendChild(s);})();";
+  var bk = document.getElementById('bk-main');
+  if (bk) bk.setAttribute('href', shortCode);
   var copyCode = shortCode;
 
   var btn = document.getElementById('copy-main');
@@ -172,7 +168,7 @@ a.inline { color: var(--accent); }
 </html>
 """
 
-out = TEMPLATE.replace("__TOOL_SRC__", tool_safe)
+out = TEMPLATE
 with io.open(OUT_PATH, "w", encoding="utf-8") as f:
     f.write(out)
 print("built index.html, tool size =", len(tool), "bytes")
