@@ -31,13 +31,25 @@
     }
     return '';
   }
+  // 支持两种链接：
+  //   1) ?comment_id=cid1,cid2 （简化形式，tid 从路径取）
+  //   2) #dblike=<tid>:cid1,cid2 （旧格式，兼容）
+  var tid = (function () {
+    var tm = /\/topic\/(\d+)/.exec(location.pathname + location.search);
+    return tm ? tm[1] : '';
+  })();
+  var cidRaw = '';
   var m = /[#&]dblike=(\d+):([\d,]+)/.exec(location.hash || '');
-  if (!m) {
-    showToast('缺少点赞参数。请从分享页重新打开帖子链接。', false);
+  if (m) { tid = tid || m[1]; cidRaw = m[2]; }
+  if (!cidRaw) {
+    var cm = /[?&]comment_id=([\d,]+)/.exec(location.search || '');
+    if (cm) cidRaw = cm[1];
+  }
+  if (!tid || !cidRaw) {
+    showToast('缺少点赞参数。请从分享链接重新打开帖子再点书签。', false);
     return;
   }
-  var tid = m[1];
-  var cids = m[2].split(',').map(function (x) { return (x || '').replace(/\D/g, ''); }).filter(Boolean);
+  var cids = cidRaw.split(',').map(function (x) { return (x || '').replace(/\D/g, ''); }).filter(Boolean);
   if (!cids.length) {
     showToast('缺少评论 id。', false);
     return;

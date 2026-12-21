@@ -101,10 +101,15 @@
   // ── 分享链接识别：URL hash 带 dblike=<tid>:<cid1>,<cid2>,... 时打开评论举报/点赞面板并预选这些评论 ──
   var shareFromHash = (function () {
     var m = /[#&]dblike=(\d+):([\d,]+)/.exec(location.hash || '');
-    if (!m) return null;
+    var raw = m ? m[2] : '';
+    if (!raw) {
+      var cm = /[?&]comment_id=([\d,]+)/.exec(location.search || '');
+      if (cm) raw = cm[1];
+    }
+    if (!raw) return null;
     var cids = [];
-    m[2].split(',').forEach(function (x) { x = (x || '').replace(/\D/g, ''); if (x && cids.indexOf(x) < 0) cids.push(x); });
-    return cids.length ? { tid: m[1], cids: cids } : null;
+    raw.split(',').forEach(function (x) { x = (x || '').replace(/\D/g, ''); if (x && cids.indexOf(x) < 0) cids.push(x); });
+    return cids.length ? { tid: m ? m[1] : '', cids: cids } : null;
   })();
 
   // ── 举报理由（来自db API /rexxar/api/v2/report/reasons?types=content） ──
@@ -949,8 +954,7 @@
     if (!tid) { setSt('请先抓取评论'); return; }
     if (!ids.length) { setSt('请先勾选评论'); return; }
     const base = isMobileSite ? 'https://m.douban.com' : 'https://www.douban.com';
-    const url = base + '/group/topic/' + tid + '/?comment_id=' + ids[0]
-      + '#dblike=' + tid + ':' + ids.join(',');
+    const url = base + '/group/topic/' + tid + '/?comment_id=' + ids.join(',');
     let copied = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1147,6 +1151,7 @@
   let commentCache = {
     url: '', topicId: '', groupId: '',
     pageData: {},   // { 页码: [评论...] }，按页存储，支持任意页跳转
+    onlyCids: null, // 分享链接指定评论时，只显示这些 cid
     hotIds: new Set(),
     page: 0,
     total: 0,
@@ -1235,7 +1240,7 @@
       }
     } catch (e) { /* 忽略，评论走接口 */ }
 
-    commentCache = { url, topicId, groupId, pageData: {}, hotIds, page: 0, total: 0, selected: new Set() };
+    commentCache = { url, topicId, groupId, pageData: {}, hotIds, page: 0, total: 0, selected: new Set(), onlyCids: null };
     await loadCommentPage(0);
     return commentCache;
   }
@@ -1273,12 +1278,22 @@
     renderCommentList();
   }
 
-  /** 当前页可见评论（应用关键词 / 最赞过滤） */
+  /** 当前页可见评论（应用关键词 / 最赞 / 分享链接筛选） */
   function currentPageItems() {
     const kwEl = document.getElementById('db-jb-cmtreport-kw');
     const hotOnly = document.getElementById('db-jb-cmtreport-hot').checked;
     const words = String(kwEl.value || '').trim().split(/\s+/).filter(Boolean);
-    let list = (commentCache.pageData[commentCache.page] || []).slice();
+    let base;
+    if (commentCache.onlyCids && commentCache.onlyCids.length) {
+      const pick = new Set(commentCache.onlyCids);
+      base = [];
+      for (const p of Object.keys(commentCache.pageData)) {
+        for (const it of (commentCache.pageData[p] || [])) if (pick.has(it.cid)) base.push(it);
+      }
+    } else {
+      base = (commentCache.pageData[commentCache.page] || []).slice();
+    }
+    let list = base;
     if (hotOnly) list = list.filter(x => x.hot);
     if (words.length) list = list.filter(x => words.some(w => x.content.includes(w) || x.name.includes(w)));
     return list;
@@ -1314,7 +1329,9 @@
     const tp = totalPages();
     if (label) {
       if (!has) label.textContent = '第 -/- 页';
-      else {
+      else if (commentCache.onlyCids && commentCache.onlyCids.length) {
+        label.textContent = `已筛选 ${commentCache.onlyCids.length} 条指定评论`;
+      } else {
         const st = currentPageSelectedCount();
         label.textContent = st.onPage
           ? `第 ${cur}/${tp} 页 · 本页已选 ${st.onPage}`
@@ -1450,20 +1467,24 @@
   function parseShareCids(raw) {
     const s = String(raw || '');
     const out = [];
-    const dm = /[#&]dblike=\d+:([\d,]+)/.exec(s);
-    if (dm) dm[1].split(',').forEach(x => { x = x.replace(/\D/g, ''); if (x && out.indexOf(x) < 0) out.push(x); });
+    const add = list => String(list || '').split(',').forEach(x => {
+      x = x.replace(/\D/g, '');
+      if (x && out.indexOf(x) < 0) out.push(x);
+    });
+    const dm = /[#&]dblike=(?:\d+:)?([\d,]+)/.exec(s);
+    if (dm) add(dm[1]);
     if (!out.length) {
-      const cm = /[?&]comment_id=(\d+)/.exec(s);
-      if (cm) out.push(cm[1]);
+      const cm = /[?&]comment_id=([\d,]+)/.exec(s);
+      if (cm) add(cm[1]);
     }
     return out;
   }
 
   // 在已加载的评论里找到并勾选指定 cids（必要时翻页加载）
   async function selectCidsAcrossPages(cids) {
-    if (!cids.length) return { found: 0, missing: [] };
+    if (!cids.length) return { found: [], missing: [] };
     let foundPage = -1;
-    const missing = [];
+    const found = [], missing = [];
     for (const cid of cids) {
       let hitPage = -1;
       for (let p = 0; p < totalPages(); p++) {
@@ -1472,6 +1493,7 @@
       }
       if (hitPage >= 0) {
         commentCache.selected.add(cid);
+        found.push(cid);
         if (foundPage < 0) foundPage = hitPage;
       } else missing.push(cid);
     }
@@ -1479,8 +1501,10 @@
       if (!commentCache.pageData[foundPage]) await loadCommentPage(foundPage);
       commentCache.page = foundPage;
     }
+    // 只显示分享链接里指定的评论
+    commentCache.onlyCids = found.length ? found.slice() : null;
     renderCommentList();
-    return { found: cids.length - missing.length, missing };
+    return { found, missing };
   }
 
   async function doFetchComments() {
@@ -1496,9 +1520,9 @@
       if (wantCids.length) {
         const res = await selectCidsAcrossPages(wantCids);
         const st = document.getElementById('db-jb-cmtreport-like-status');
-        if (st) st.textContent = res.found
-          ? ('已从分享链接选中 ' + res.found + ' 条评论' + (res.missing.length ? '（' + res.missing.length + ' 条未找到）' : ''))
-          : '分享链接里的评论未在当前帖子找到';
+        if (st) st.textContent = res.found.length
+          ? ('已从链接筛选出 ' + res.found.length + ' 条指定评论' + (res.missing.length ? '（' + res.missing.length + ' 条未找到）' : ''))
+          : '链接里的评论未在当前帖子找到；已显示全部评论';
       }
     } catch (e) {
       alert(e.message || '抓取失败');
