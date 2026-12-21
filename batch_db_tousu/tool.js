@@ -447,7 +447,7 @@
       <button class="tab active" type="button" data-tab="topic">讨论投诉</button>
       <button class="tab" type="button" data-tab="user">用户投诉</button>
       <button class="tab" type="button" data-tab="comment">增评</button>
-      <button class="tab" type="button" data-tab="cmtreport">评论举报</button>
+      <button class="tab" type="button" data-tab="cmtreport">评论举报/点赞</button>
     </div>
 
     <div id="db-jb-url-block">
@@ -538,8 +538,8 @@
     </div>
     <div id="db-jb-cmtreport-mode" class="hidden">
       <p style="margin:0 0 6px;font-size:11.5px;line-height:1.7;color:#6f8069">
-        填帖子链接 → 抓取评论 → 翻页勾选 → 选理由提交。<br>
-        每页 30 条，可翻页继续；理由按大类 → 小类两级选择。
+        填帖子链接 → 抓取评论 → 翻页勾选 → 底部点赞 / 举报 / 分享。<br>
+        每页 30 条，可翻页继续；举报需选理由（大类 → 小类两级）。
       </p>
       <div class="row">
         <label>帖子链接</label>
@@ -565,11 +565,6 @@
         <button type="button" class="secondary" id="db-jb-cmtreport-none">全不选</button>
         <span id="db-jb-cmtreport-selected" style="color:#7f9c82;font-size:11px"></span>
       </div>
-      <div class="row" style="gap:6px">
-        <button type="button" class="secondary" id="db-jb-cmtreport-like">赞所选</button>
-        <button type="button" class="secondary" id="db-jb-cmtreport-share-like">复制点赞分享链接</button>
-        <span id="db-jb-cmtreport-like-status" style="color:#7f9c82;font-size:11px"></span>
-      </div>
       <div id="db-jb-cmtreport-list" style="max-height:200px;overflow-y:auto;border:1px solid #e3ecdf;border-radius:8px;padding:4px;background:#fbfdf9">
         <div style="padding:16px;text-align:center;color:#9aa89a;font-size:11px">还没有抓取评论</div>
       </div>
@@ -577,6 +572,12 @@
         <label>举报理由</label>
         <select id="db-jb-cmtreport-parent" style="flex:1;min-width:88px"><option value="">大类</option></select>
         <select id="db-jb-cmtreport-sub" style="flex:1;min-width:88px;display:none"><option value="">小类</option></select>
+      </div>
+      <div class="row" style="gap:8px;align-items:center" id="db-jb-cmtreport-actions">
+        <button type="button" id="db-jb-cmtreport-like">👍 点赞</button>
+        <button type="button" id="db-jb-cmtreport-report">🚩 举报</button>
+        <button type="button" class="secondary" id="db-jb-cmtreport-share">🔗 分享</button>
+        <span id="db-jb-cmtreport-like-status" style="color:#7f9c82;font-size:11px"></span>
       </div>
     </div>
     <div class="row" id="db-jb-rate-row">
@@ -775,11 +776,12 @@
       document.getElementById('db-jb-custom-reason').classList.add('hidden');
       document.getElementById('db-jb-user-reason').classList.add('hidden');
       document.getElementById('db-jb-rate-row').classList.remove('hidden');
-      document.getElementById('db-jb-start').textContent = '开始举报评论';
+      document.getElementById('db-jb-start').classList.add('hidden');
       checkReady();
       return;
     }
     document.getElementById('db-jb-cmtreport-mode').classList.add('hidden');
+    document.getElementById('db-jb-start').classList.remove('hidden');
     if (isComment) {
       document.getElementById('db-jb-topic-mode').classList.add('hidden');
       document.getElementById('db-jb-single-reason').classList.add('hidden');
@@ -984,15 +986,19 @@
     }
     setSt('点赞完成：成功 ' + done + ' / ' + ids.length + (failed ? '，失败 ' + failed + (failMsg ? '（' + failMsg + '）' : '') : ''));
   };
-  // 生成点赞分享链接（给别人用自己的账号点赞）
-  document.getElementById('db-jb-cmtreport-share-like').onclick = async function () {
+  // 举报所选（调用原有的评论举报流程）
+  document.getElementById('db-jb-cmtreport-report').onclick = function () { return runCommentReport(this); };
+  // 分享：生成带 #dblike 的豆瓣帖子链接（对方点书签即可识别）
+  document.getElementById('db-jb-cmtreport-share').onclick = async function () {
     const ids = selectedCommentIds();
     const tid = commentCache.topicId;
     const st = document.getElementById('db-jb-cmtreport-like-status');
     const setSt = t => { if (st) st.textContent = t; };
     if (!tid) { setSt('请先抓取评论'); return; }
     if (!ids.length) { setSt('请先勾选评论'); return; }
-    const url = 'http://39.96.202.78/like-task.html?tid=' + tid + '&cids=' + ids.join(',');
+    const base = isMobileSite ? 'https://m.douban.com' : 'https://www.douban.com';
+    const url = base + '/group/topic/' + tid + '/?comment_id=' + ids[0]
+      + '#dblike=' + tid + ':' + ids.join(',');
     let copied = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1012,7 +1018,7 @@
         ta.remove();
       } catch (e) { /* ignore */ }
     }
-    setSt(copied ? '已复制分享链接（' + ids.length + ' 条评论）' : '复制失败，链接：' + url);
+    setSt(copied ? ('已复制分享链接（' + ids.length + ' 条评论）') : ('复制失败：' + url));
   };
   document.getElementById('db-jb-cmtreport-list').onchange = function () { syncSelectionsFromDom(); checkReady(); };
   // 「手机举报」链接：点击时不触发整行勾选；微信等内置浏览器无法唤起 App，改为复制网页地址
@@ -1597,6 +1603,7 @@
     stopped = false; paused = false; pauseVersion++; resumeWaiters = [];
     overlay.classList.add('compact-active');
     btn.disabled = true;
+    var rbtn0 = document.getElementById('db-jb-cmtreport-report'); if (rbtn0) rbtn0.disabled = true;
     document.getElementById('db-jb-stop').disabled = false;
     document.getElementById('db-jb-pause').disabled = false;
     document.getElementById('db-jb-resume').disabled = true;
@@ -1681,6 +1688,7 @@
       }
     } finally {
       document.getElementById('db-jb-start').disabled = false;
+      var rbtn = document.getElementById('db-jb-cmtreport-report'); if (rbtn) rbtn.disabled = false;
       document.getElementById('db-jb-pause').disabled = true;
       document.getElementById('db-jb-resume').disabled = true;
       document.getElementById('db-jb-stop').disabled = true;
