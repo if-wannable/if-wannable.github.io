@@ -1000,6 +1000,13 @@
     if (appA) {
       ev.preventDefault();
       ev.stopPropagation();
+      const inWechat = /MicroMessenger|Weixin| QQ\//i.test(navigator.userAgent || '');
+      if (inWechat) {
+        const web = appA.dataset.appWeb || '';
+        try { navigator.clipboard.writeText(web).catch(() => {}); } catch (e) { /* ignore */ }
+        alert('微信内无法唤起豆瓣 App，评论链接已复制：\n\n' + web + '\n\n请到系统浏览器打开。');
+        return;
+      }
       window.location.href = appA.getAttribute('href');
       return;
     }
@@ -1240,10 +1247,14 @@
       } catch (e) { /* 继续走 HTML 兜底 */ }
     }
 
+    let userReactions = null;
     try {
       const resp = await fetch(url, { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
       if (resp.ok) {
         const html = await resp.text();
+        // 页面里有当前登录用户对每条评论的赞状态：window._CONFIG['comments_user_reactions'] = {"cid":0|1,...}
+        const rm = /'comments_user_reactions'\]\s*=\s*(\{[\s\S]*?\});/.exec(html);
+        if (rm) { try { userReactions = JSON.parse(rm[1]); } catch (e) { userReactions = null; } }
         const doc = new DOMParser().parseFromString(html, 'text/html');
         if (!groupId) {
           const gl = doc.querySelector('.side-reg .title a, .group-item .pic a');
@@ -1264,7 +1275,7 @@
       }
     } catch (e) { /* 忽略，评论走接口 */ }
 
-    commentCache = { url, topicId, groupId, pageData: {}, hotIds, page: 0, total: 0, selected: new Set(), onlyCids: null };
+    commentCache = { url, topicId, groupId, pageData: {}, hotIds, page: 0, total: 0, selected: new Set(), onlyCids: null, userReactions: userReactions || {} };
     await loadCommentPage(0);
     return commentCache;
   }
@@ -1293,7 +1304,7 @@
         content: String(c.text || '').replace(/\s+/g, ' ').trim().slice(0, 80),
         hot: commentCache.hotIds.has(String(c.id)),
         img: !!(c.photos && c.photos.length),
-        liked: Number(c.reaction_type) === 1,
+        liked: Number(c.reaction_type) === 1 || Number((commentCache.userReactions || {})[String(c.id)]) === 1,
         vote: Number(c.vote_count) || 0,
         uri: c.uri || ('douban://douban.com/group/topic/' + commentCache.topicId + '/comment/' + c.id),
       };
@@ -1418,8 +1429,12 @@
             ${(() => {
               const mobile = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(navigator.userAgent || '')
                 || (navigator.maxTouchPoints > 0 && window.innerWidth <= 900);
+              // App 直达：用豆瓣官方 doubanapp/dispatch（会尝试唤起 App，失败回落网页）
+              const appDisp = 'https://www.douban.com/doubanapp/dispatch?uri=' +
+                encodeURIComponent('/group/topic/' + commentCache.topicId + '/comment/' + c.cid);
+              const appWeb = 'https://www.douban.com/group/topic/' + commentCache.topicId + '/?comment_id=' + c.cid;
               const link = mobile
-                ? `<a href="${escapeHtml(c.uri)}" class="cmt-app-link" style="font-size:9.5px;color:#5f9066;margin-left:6px;text-decoration:underline" title="在豆瓣 App 打开这条评论">App打开</a>`
+                ? `<a href="${escapeHtml(appDisp)}" data-app-web="${escapeHtml(appWeb)}" class="cmt-app-link" style="font-size:9.5px;color:#5f9066;margin-left:6px;text-decoration:underline" title="在豆瓣 App 打开这条评论">App打开</a>`
                 : '';
               const L = commentReportLinks(c.cid);
               if (!L) return link;
@@ -1519,6 +1534,11 @@
     if (!out.length) {
       const cm = /[?&]comment_id=([\d,]+)/.exec(s);
       if (cm) add(cm[1]);
+    }
+    if (!out.length) {
+      // 兼容 doubanapp/dispatch?uri=.../group/topic/123/comment/456
+      const um = /\/comment\/(\d+)/.exec(decodeURIComponent(s));
+      if (um) add(um[1]);
     }
     return out;
   }
