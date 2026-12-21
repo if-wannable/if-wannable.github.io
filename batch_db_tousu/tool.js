@@ -939,10 +939,15 @@
         const j = await r.json().catch(() => null);
         if (j && j.r === 0) {
           done++;
-          // 更新本地状态
+          // 更新本地状态（已赞 + 赞数）
           for (const pg of Object.keys(commentCache.pageData)) {
             for (const it of (commentCache.pageData[pg] || [])) {
-              if (it.cid === ids[i]) it.liked = reactionType === 1;
+              if (it.cid === ids[i]) {
+                const was = !!it.liked;
+                const now = reactionType === 1;
+                if (was !== now) it.vote = Math.max(0, (it.vote || 0) + (now ? 1 : -1));
+                it.liked = now;
+              }
             }
           }
         } else { failed++; if (!failMsg) failMsg = (j && (j.msg || j.localized_message)) || ('HTTP ' + r.status); }
@@ -1289,6 +1294,7 @@
         hot: commentCache.hotIds.has(String(c.id)),
         img: !!(c.photos && c.photos.length),
         liked: Number(c.reaction_type) === 1,
+        vote: Number(c.vote_count) || 0,
         uri: c.uri || ('douban://douban.com/group/topic/' + commentCache.topicId + '/comment/' + c.id),
       };
     });
@@ -1405,6 +1411,7 @@
           <input type="checkbox" data-cid="${escapeHtml(c.cid)}" ${commentCache.selected.has(c.cid) ? 'checked' : ''} style="margin-top:2px;flex:0 0 auto">
           <span style="flex:1;min-width:0">
             <b style="color:#3f775c">${escapeHtml(c.name)}</b>
+            <span style="font-size:9.5px;color:#8a968d;margin-left:4px">赞 ${c.vote || 0}</span>
             ${c.liked ? '<span style="font-size:9.5px;color:#3c6a45;background:#e6f4e6;border:1px solid #bfe0bf;border-radius:99px;padding:0 5px;margin-left:3px">已赞</span>' : ''}
             ${c.hot ? '<span style="font-size:9.5px;color:#c07a2a;background:#fff4e5;border:1px solid #f0dcc0;border-radius:99px;padding:0 5px;margin-left:3px">最赞</span>' : ''}
             ${c.img ? '<span style="font-size:9.5px;color:#7f9c82;margin-left:3px">[图]</span>' : ''}
