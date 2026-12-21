@@ -1338,18 +1338,19 @@
           : `第 ${cur}/${tp} 页`;
       }
     }
-    if (prev) prev.disabled = !has || commentCache.page <= 0;
-    if (next) next.disabled = !has || commentCache.page + 1 >= tp;
+    const filtered = !!(commentCache.onlyCids && commentCache.onlyCids.length);
+    if (prev) prev.disabled = filtered || !has || commentCache.page <= 0;
+    if (next) next.disabled = filtered || !has || commentCache.page + 1 >= tp;
 
     const jump = document.getElementById('db-jb-cmtreport-jump');
     const go = document.getElementById('db-jb-cmtreport-go');
     if (jump) {
       jump.max = tp || '';
-      jump.disabled = !has || tp <= 1;
+      jump.disabled = filtered || !has || tp <= 1;
       // 正在输入时不覆盖用户内容
       if (document.activeElement !== jump) jump.value = has ? cur : '';
     }
-    if (go) go.disabled = !has || tp <= 1;
+    if (go) go.disabled = filtered || !has || tp <= 1;
 
     const sel = document.getElementById('db-jb-cmtreport-selected');
     if (sel) {
