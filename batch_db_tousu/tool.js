@@ -532,6 +532,7 @@
       </div>
       <div class="row" style="gap:8px;align-items:center" id="db-jb-cmtreport-actions">
         <button type="button" id="db-jb-cmtreport-like">👍 点赞</button>
+        <button type="button" class="secondary" id="db-jb-cmtreport-unlike">取消赞</button>
         <button type="button" id="db-jb-cmtreport-report">🚩 举报</button>
         <button type="button" class="secondary" id="db-jb-cmtreport-share">🔗 分享</button>
         <span id="db-jb-cmtreport-like-status" style="color:#7f9c82;font-size:11px"></span>
@@ -915,8 +916,8 @@
     commentCache.selected.clear();
     updatePageBar(); checkReady();
   };
-  // 赞所选评论（用当前账号的 ck，直接调用豆瓣反应接口）
-  document.getElementById('db-jb-cmtreport-like').onclick = async function () {
+  // 点赞/取消赞所选评论（reaction_type: 1=赞 0=取消赞）
+  async function reactSelectedComments(reactionType) {
     const ids = selectedCommentIds();
     const tid = commentCache.topicId;
     const st = document.getElementById('db-jb-cmtreport-like-status');
@@ -925,24 +926,35 @@
     if (!ids.length) { setSt('请先勾选评论'); return; }
     const ck2 = getCk();
     if (!ck2) { setSt('未找到 ck，请先登录豆瓣'); return; }
+    const label = reactionType === 1 ? '点赞' : '取消赞';
     let done = 0, failed = 0, failMsg = '';
-    setSt('点赞中 0/' + ids.length + '…');
+    setSt(label + '中 0/' + ids.length + '…');
     for (let i = 0; i < ids.length; i++) {
       try {
         const r = await fetch('https://www.douban.com/j/group/topic/' + tid + '/add_comment_reaction', {
           method: 'POST', credentials: 'include',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: 'cid=' + encodeURIComponent(ids[i]) + '&reaction_type=1&ck=' + encodeURIComponent(ck2),
+          body: 'cid=' + encodeURIComponent(ids[i]) + '&reaction_type=' + reactionType + '&ck=' + encodeURIComponent(ck2),
         });
         const j = await r.json().catch(() => null);
-        if (j && j.r === 0) done++;
-        else { failed++; if (!failMsg) failMsg = (j && (j.msg || j.localized_message)) || ('HTTP ' + r.status); }
+        if (j && j.r === 0) {
+          done++;
+          // 更新本地状态
+          for (const pg of Object.keys(commentCache.pageData)) {
+            for (const it of (commentCache.pageData[pg] || [])) {
+              if (it.cid === ids[i]) it.liked = reactionType === 1;
+            }
+          }
+        } else { failed++; if (!failMsg) failMsg = (j && (j.msg || j.localized_message)) || ('HTTP ' + r.status); }
       } catch (e) { failed++; if (!failMsg) failMsg = e.message || String(e); }
-      setSt('点赞中 ' + (done + failed) + '/' + ids.length + '（成功 ' + done + '，失败 ' + failed + '）');
+      setSt(label + '中 ' + (done + failed) + '/' + ids.length + '（成功 ' + done + '，失败 ' + failed + '）');
       if (i < ids.length - 1) await new Promise(res => setTimeout(res, 900));
     }
-    setSt('点赞完成：成功 ' + done + ' / ' + ids.length + (failed ? '，失败 ' + failed + (failMsg ? '（' + failMsg + '）' : '') : ''));
-  };
+    renderCommentList();
+    setSt(label + '完成：成功 ' + done + ' / ' + ids.length + (failed ? '，失败 ' + failed + (failMsg ? '（' + failMsg + '）' : '') : ''));
+  }
+  document.getElementById('db-jb-cmtreport-like').onclick = function () { return reactSelectedComments(1); };
+  document.getElementById('db-jb-cmtreport-unlike').onclick = function () { return reactSelectedComments(0); };
   // 举报所选（调用原有的评论举报流程）
   document.getElementById('db-jb-cmtreport-report').onclick = function () { return runCommentReport(this); };
   // 分享：生成带 #dblike 的豆瓣帖子链接（对方点书签即可识别）
@@ -979,6 +991,13 @@
   document.getElementById('db-jb-cmtreport-list').onchange = function () { syncSelectionsFromDom(); checkReady(); };
   // 「手机举报」链接：点击时不触发整行勾选；微信等内置浏览器无法唤起 App，改为复制网页地址
   document.getElementById('db-jb-cmtreport-list').addEventListener('click', function (ev) {
+    const appA = ev.target.closest('a.cmt-app-link');
+    if (appA) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      window.location.href = appA.getAttribute('href');
+      return;
+    }
     const a = ev.target.closest('a.cmt-report-link');
     if (!a) return;   // 电脑端的 cmt-web-link 不拦，走原生 target=_blank
     // 链接在 <label> 内，必须阻止默认行为，否则会顺带切换整行勾选
@@ -1269,6 +1288,8 @@
         content: String(c.text || '').replace(/\s+/g, ' ').trim().slice(0, 80),
         hot: commentCache.hotIds.has(String(c.id)),
         img: !!(c.photos && c.photos.length),
+        liked: Number(c.reaction_type) === 1,
+        uri: c.uri || ('douban://douban.com/group/topic/' + commentCache.topicId + '/comment/' + c.id),
       };
     });
     const total = Number(data.total) || 0;
@@ -1307,9 +1328,12 @@
   /** 本页选中数量（勾选只在当前页生效，selected 里的 cid 都属于本页） */
   function currentPageSelectedCount() {
     const pageItems = (commentCache.pageData[commentCache.page] || []).slice();
-    let onPage = 0;
+    let onPage = 0, liked = 0;
     for (const it of pageItems) {
-      if (commentCache.selected.has(it.cid)) onPage++;
+      if (commentCache.selected.has(it.cid)) {
+        onPage++;
+        if (it.liked) liked++;
+      }
     }
     // 本页被关键词/最赞过滤掉、但仍已勾选的条数
     const visibleIds = new Set(currentPageItems().map(c => c.cid));
@@ -1317,7 +1341,7 @@
     for (const it of pageItems) {
       if (commentCache.selected.has(it.cid) && !visibleIds.has(it.cid)) hidden++;
     }
-    return { onPage, pageTotal: pageItems.length, hidden };
+    return { onPage, pageTotal: pageItems.length, hidden, liked };
   }
 
   function updatePageBar() {
@@ -1360,8 +1384,9 @@
       } else {
         const st = currentPageSelectedCount();
         const parts = [`本页已选 ${total} 条`];
+        if (st.liked > 0) parts.push(`其中已赞 ${st.liked} 条`);
         if (st.hidden > 0) parts.push(`⚠️ 其中 ${st.hidden} 条被过滤隐藏`);
-        sel.textContent = parts.join(' ');
+        sel.textContent = parts.join(' · ');
       }
     }
   }
@@ -1380,15 +1405,19 @@
           <input type="checkbox" data-cid="${escapeHtml(c.cid)}" ${commentCache.selected.has(c.cid) ? 'checked' : ''} style="margin-top:2px;flex:0 0 auto">
           <span style="flex:1;min-width:0">
             <b style="color:#3f775c">${escapeHtml(c.name)}</b>
+            ${c.liked ? '<span style="font-size:9.5px;color:#3c6a45;background:#e6f4e6;border:1px solid #bfe0bf;border-radius:99px;padding:0 5px;margin-left:3px">已赞</span>' : ''}
             ${c.hot ? '<span style="font-size:9.5px;color:#c07a2a;background:#fff4e5;border:1px solid #f0dcc0;border-radius:99px;padding:0 5px;margin-left:3px">最赞</span>' : ''}
             ${c.img ? '<span style="font-size:9.5px;color:#7f9c82;margin-left:3px">[图]</span>' : ''}
             ${(() => {
-              const L = commentReportLinks(c.cid);
-              if (!L) return '';
               const mobile = /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(navigator.userAgent || '')
                 || (navigator.maxTouchPoints > 0 && window.innerWidth <= 900);
+              const link = mobile
+                ? `<a href="${escapeHtml(c.uri)}" class="cmt-app-link" style="font-size:9.5px;color:#5f9066;margin-left:6px;text-decoration:underline" title="在豆瓣 App 打开这条评论">App打开</a>`
+                : '';
+              const L = commentReportLinks(c.cid);
+              if (!L) return link;
               if (mobile) {
-                return `<a href="${escapeHtml(L.deep)}" data-cmt-web="${escapeHtml(L.web)}" class="cmt-report-link" style="font-size:9.5px;color:#5f9066;margin-left:6px;text-decoration:underline" title="在豆瓣 App 打开该评论的举报页">手机举报</a>`;
+                return link + `<a href="${escapeHtml(L.deep)}" data-cmt-web="${escapeHtml(L.web)}" class="cmt-report-link" style="font-size:9.5px;color:#5f9066;margin-left:6px;text-decoration:underline" title="在豆瓣 App 打开该评论的举报页">手机举报</a>`;
               }
               // 电脑端：深链打不开，给网页版评论定位链接
               return `<a href="${escapeHtml(L.web)}" target="_blank" rel="noopener" class="cmt-web-link" style="font-size:9.5px;color:#8a968d;margin-left:6px;text-decoration:underline" title="在新标签页打开该评论（豆瓣网页版）">打开评论</a>`;
@@ -1397,8 +1426,14 @@
           </span>
         </label>`).join('');
     }
-    document.getElementById('db-jb-cmtreport-count').textContent =
-      commentCache.total ? `共 ${commentCache.total} 条` : '';
+    (function () {
+      const el = document.getElementById('db-jb-cmtreport-count');
+      if (!el) return;
+      const totalLine = commentCache.total ? `共 ${commentCache.total} 条` : '';
+      const pageItems = commentCache.pageData[commentCache.page] || [];
+      const likedOnPage = pageItems.filter(x => x.liked).length;
+      el.textContent = totalLine + (likedOnPage ? ` · 本页已赞 ${likedOnPage} 条` : '');
+    })();
     updatePageBar();
     checkReady();
   }
