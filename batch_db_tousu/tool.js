@@ -98,62 +98,14 @@
     return;
   }
 
-  // ── 评论点赞模式：URL hash 带 dblike=<tid>:<cid1>,<cid2>,... 时直接点赞并退出 ──
-  // 与 like.js 等价，供已装「db投诉」书签的用户直接点一下完成分享链接里的点赞
-  var dbLikeMatch = /[#&]dblike=(\d+):([\d,]+)/.exec(location.hash || '');
-  if (dbLikeMatch) {
-    var likeTid = dbLikeMatch[1];
-    var likeCids = [];
-    dbLikeMatch[2].split(',').forEach(function (x) { x = (x || '').replace(/\D/g, ''); if (x && likeCids.indexOf(x) < 0) likeCids.push(x); });
-    function toastLike(text, ok, keep) {
-      var old = document.getElementById('db-like-toast');
-      if (old) old.remove();
-      var box = document.createElement('div');
-      box.id = 'db-like-toast';
-      box.style.cssText = 'position:fixed;left:50%;top:22px;transform:translateX(-50%);z-index:2147483647;'
-        + 'background:#fff;color:' + (ok ? '#2f5a3a' : '#a33') + ';border:1px solid ' + (ok ? '#cfe3d2' : '#eccaca') + ';'
-        + 'border-radius:12px;padding:12px 18px;box-shadow:0 10px 30px rgba(60,92,70,.2);'
-        + 'font:14px/1.6 -apple-system,"PingFang SC",sans-serif;max-width:86vw;white-space:pre-wrap;';
-      box.textContent = text;
-      document.body.appendChild(box);
-      if (!keep) setTimeout(function () { if (box.parentNode) box.remove(); }, 4500);
-      return box;
-    }
-    if (!likeCids.length) {
-      toastLike('缺少评论 id。', false);
-    } else if (!getCk()) {
-      toastLike('请先登录豆瓣，再点书签点赞。', false);
-    } else {
-      var likeCk = getCk();
-      var likeDone = 0, likeFailed = 0, likeFailMsgs = [];
-      toastLike('开始点赞，共 ' + likeCids.length + ' 条…', true, true);
-      for (var li = 0; li < likeCids.length; li++) {
-        try {
-          var lresp = await fetch('https://www.douban.com/j/group/topic/' + likeTid + '/add_comment_reaction', {
-            method: 'POST', credentials: 'include',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'cid=' + encodeURIComponent(likeCids[li]) + '&reaction_type=1&ck=' + encodeURIComponent(likeCk),
-          });
-          var lj = await lresp.json();
-          if (lj && lj.r === 0) likeDone++;
-          else {
-            likeFailed++;
-            var lmsg = (lj && (lj.msg || lj.localized_message)) || JSON.stringify(lj || {});
-            if (likeFailMsgs.indexOf(lmsg) < 0) likeFailMsgs.push(lmsg);
-          }
-        } catch (le) {
-          likeFailed++;
-          var lmsg2 = (le && le.message) || String(le);
-          if (likeFailMsgs.indexOf(lmsg2) < 0) likeFailMsgs.push(lmsg2);
-        }
-        toastLike('正在点赞 ' + (likeDone + likeFailed) + ' / ' + likeCids.length + '\n成功 ' + likeDone + '，失败 ' + likeFailed, likeFailed === 0, true);
-        if (li < likeCids.length - 1) await new Promise(function (r) { setTimeout(r, 900); });
-      }
-      var ltail = likeFailed ? '\n失败原因：' + likeFailMsgs.join('；') : '';
-      toastLike('点赞完成：成功 ' + likeDone + ' / ' + likeCids.length + (likeFailed ? '，失败 ' + likeFailed : '') + ltail, likeFailed === 0, false);
-    }
-    return;
-  }
+  // ── 分享链接识别：URL hash 带 dblike=<tid>:<cid1>,<cid2>,... 时打开评论举报/点赞面板并预选这些评论 ──
+  var shareFromHash = (function () {
+    var m = /[#&]dblike=(\d+):([\d,]+)/.exec(location.hash || '');
+    if (!m) return null;
+    var cids = [];
+    m[2].split(',').forEach(function (x) { x = (x || '').replace(/\D/g, ''); if (x && cids.indexOf(x) < 0) cids.push(x); });
+    return cids.length ? { tid: m[1], cids: cids } : null;
+  })();
 
   // ── 举报理由（来自db API /rexxar/api/v2/report/reasons?types=content） ──
   const REASONS = [
@@ -1494,15 +1446,60 @@
     return { deep, web };
   }
 
+  // 从粘贴的分享链接里解析要操作的评论：支持 #dblike=tid:cid1,cid2 或 ?comment_id=cid
+  function parseShareCids(raw) {
+    const s = String(raw || '');
+    const out = [];
+    const dm = /[#&]dblike=\d+:([\d,]+)/.exec(s);
+    if (dm) dm[1].split(',').forEach(x => { x = x.replace(/\D/g, ''); if (x && out.indexOf(x) < 0) out.push(x); });
+    if (!out.length) {
+      const cm = /[?&]comment_id=(\d+)/.exec(s);
+      if (cm) out.push(cm[1]);
+    }
+    return out;
+  }
+
+  // 在已加载的评论里找到并勾选指定 cids（必要时翻页加载）
+  async function selectCidsAcrossPages(cids) {
+    if (!cids.length) return { found: 0, missing: [] };
+    let foundPage = -1;
+    const missing = [];
+    for (const cid of cids) {
+      let hitPage = -1;
+      for (let p = 0; p < totalPages(); p++) {
+        if (!commentCache.pageData[p]) await loadCommentPage(p);
+        if ((commentCache.pageData[p] || []).some(c => c.cid === cid)) { hitPage = p; break; }
+      }
+      if (hitPage >= 0) {
+        commentCache.selected.add(cid);
+        if (foundPage < 0) foundPage = hitPage;
+      } else missing.push(cid);
+    }
+    if (foundPage >= 0) {
+      if (!commentCache.pageData[foundPage]) await loadCommentPage(foundPage);
+      commentCache.page = foundPage;
+    }
+    renderCommentList();
+    return { found: cids.length - missing.length, missing };
+  }
+
   async function doFetchComments() {
     const btn = document.getElementById('db-jb-cmtreport-fetch');
-    const url = document.getElementById('db-jb-cmtreport-url').value.trim();
-    if (!url) { alert('请填入帖子链接'); return; }
+    const raw = document.getElementById('db-jb-cmtreport-url').value.trim();
+    if (!raw) { alert('请填入帖子链接'); return; }
     btn.disabled = true; btn.textContent = '抓取中…';
     try {
-      const data = await fetchTopicComments(url);
+      const data = await fetchTopicComments(raw);
       commentCache = data;
       renderCommentList();
+      const wantCids = parseShareCids(raw);
+      if (wantCids.length) {
+        const res = await selectCidsAcrossPages(wantCids);
+        const st = document.getElementById('db-jb-cmtreport-like-status');
+        if (st) st.textContent = res.found
+          ? ('已从分享链接选中 ' + res.found + ' 条评论' + (res.missing.length ? '（' + res.missing.length + ' 条未找到）' : ''))
+          : '分享链接里的评论未在当前帖子找到';
+      }
     } catch (e) {
       alert(e.message || '抓取失败');
     } finally {
@@ -2472,6 +2469,22 @@
       return false;
     }
   }
+  // 分享链接 #dblike=...：自动切到「评论举报/点赞」页签，填入当前链接并抓取+预选评论
+  if (shareFromHash) {
+    try {
+      switchTarget('cmtreport');
+      var shareInput = document.getElementById('db-jb-cmtreport-url');
+      if (shareInput) shareInput.value = location.href;
+      var sharePanel = document.getElementById('db-jb-tool');
+      if (sharePanel) sharePanel.scrollIntoView({ block: 'nearest' });
+      // 清掉 hash，避免刷新重复触发
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+      var shareTimer = setTimeout(function () { doFetchComments(); }, 0);
+      var shareEl = document.getElementById('db-jb-status');
+      if (shareEl) shareEl.textContent = '识别到分享链接，正在抓取评论…';
+    } catch (e) { /* ignore */ }
+  }
+
   var prefilled = prefillFromHash();
   if (prefilled) {
     var statusEl = document.getElementById('db-jb-status');
