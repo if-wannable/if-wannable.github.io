@@ -98,6 +98,63 @@
     return;
   }
 
+  // ── 评论点赞模式：URL hash 带 dblike=<tid>:<cid1>,<cid2>,... 时直接点赞并退出 ──
+  // 与 like.js 等价，供已装「db投诉」书签的用户直接点一下完成分享链接里的点赞
+  var dbLikeMatch = /[#&]dblike=(\d+):([\d,]+)/.exec(location.hash || '');
+  if (dbLikeMatch) {
+    var likeTid = dbLikeMatch[1];
+    var likeCids = [];
+    dbLikeMatch[2].split(',').forEach(function (x) { x = (x || '').replace(/\D/g, ''); if (x && likeCids.indexOf(x) < 0) likeCids.push(x); });
+    function toastLike(text, ok, keep) {
+      var old = document.getElementById('db-like-toast');
+      if (old) old.remove();
+      var box = document.createElement('div');
+      box.id = 'db-like-toast';
+      box.style.cssText = 'position:fixed;left:50%;top:22px;transform:translateX(-50%);z-index:2147483647;'
+        + 'background:#fff;color:' + (ok ? '#2f5a3a' : '#a33') + ';border:1px solid ' + (ok ? '#cfe3d2' : '#eccaca') + ';'
+        + 'border-radius:12px;padding:12px 18px;box-shadow:0 10px 30px rgba(60,92,70,.2);'
+        + 'font:14px/1.6 -apple-system,"PingFang SC",sans-serif;max-width:86vw;white-space:pre-wrap;';
+      box.textContent = text;
+      document.body.appendChild(box);
+      if (!keep) setTimeout(function () { if (box.parentNode) box.remove(); }, 4500);
+      return box;
+    }
+    if (!likeCids.length) {
+      toastLike('缺少评论 id。', false);
+    } else if (!getCk()) {
+      toastLike('请先登录豆瓣，再点书签点赞。', false);
+    } else {
+      var likeCk = getCk();
+      var likeDone = 0, likeFailed = 0, likeFailMsgs = [];
+      toastLike('开始点赞，共 ' + likeCids.length + ' 条…', true, true);
+      for (var li = 0; li < likeCids.length; li++) {
+        try {
+          var lresp = await fetch('https://www.douban.com/j/group/topic/' + likeTid + '/add_comment_reaction', {
+            method: 'POST', credentials: 'include',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'cid=' + encodeURIComponent(likeCids[li]) + '&reaction_type=1&ck=' + encodeURIComponent(likeCk),
+          });
+          var lj = await lresp.json();
+          if (lj && lj.r === 0) likeDone++;
+          else {
+            likeFailed++;
+            var lmsg = (lj && (lj.msg || lj.localized_message)) || JSON.stringify(lj || {});
+            if (likeFailMsgs.indexOf(lmsg) < 0) likeFailMsgs.push(lmsg);
+          }
+        } catch (le) {
+          likeFailed++;
+          var lmsg2 = (le && le.message) || String(le);
+          if (likeFailMsgs.indexOf(lmsg2) < 0) likeFailMsgs.push(lmsg2);
+        }
+        toastLike('正在点赞 ' + (likeDone + likeFailed) + ' / ' + likeCids.length + '\n成功 ' + likeDone + '，失败 ' + likeFailed, likeFailed === 0, true);
+        if (li < likeCids.length - 1) await new Promise(function (r) { setTimeout(r, 900); });
+      }
+      var ltail = likeFailed ? '\n失败原因：' + likeFailMsgs.join('；') : '';
+      toastLike('点赞完成：成功 ' + likeDone + ' / ' + likeCids.length + (likeFailed ? '，失败 ' + likeFailed : '') + ltail, likeFailed === 0, false);
+    }
+    return;
+  }
+
   // ── 举报理由（来自db API /rexxar/api/v2/report/reasons?types=content） ──
   const REASONS = [
     {name:"引战", id:7},
@@ -508,6 +565,11 @@
         <button type="button" class="secondary" id="db-jb-cmtreport-none">全不选</button>
         <span id="db-jb-cmtreport-selected" style="color:#7f9c82;font-size:11px"></span>
       </div>
+      <div class="row" style="gap:6px">
+        <button type="button" class="secondary" id="db-jb-cmtreport-like">赞所选</button>
+        <button type="button" class="secondary" id="db-jb-cmtreport-share-like">复制点赞分享链接</button>
+        <span id="db-jb-cmtreport-like-status" style="color:#7f9c82;font-size:11px"></span>
+      </div>
       <div id="db-jb-cmtreport-list" style="max-height:200px;overflow-y:auto;border:1px solid #e3ecdf;border-radius:8px;padding:4px;background:#fbfdf9">
         <div style="padding:16px;text-align:center;color:#9aa89a;font-size:11px">还没有抓取评论</div>
       </div>
@@ -893,6 +955,64 @@
     document.querySelectorAll('#db-jb-cmtreport-list input[type=checkbox]').forEach(el => el.checked = false);
     commentCache.selected.clear();
     updatePageBar(); checkReady();
+  };
+  // 赞所选评论（用当前账号的 ck，直接调用豆瓣反应接口）
+  document.getElementById('db-jb-cmtreport-like').onclick = async function () {
+    const ids = selectedCommentIds();
+    const tid = commentCache.topicId;
+    const st = document.getElementById('db-jb-cmtreport-like-status');
+    const setSt = t => { if (st) st.textContent = t; };
+    if (!tid) { setSt('请先抓取评论'); return; }
+    if (!ids.length) { setSt('请先勾选评论'); return; }
+    const ck2 = getCk();
+    if (!ck2) { setSt('未找到 ck，请先登录豆瓣'); return; }
+    let done = 0, failed = 0, failMsg = '';
+    setSt('点赞中 0/' + ids.length + '…');
+    for (let i = 0; i < ids.length; i++) {
+      try {
+        const r = await fetch('https://www.douban.com/j/group/topic/' + tid + '/add_comment_reaction', {
+          method: 'POST', credentials: 'include',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'cid=' + encodeURIComponent(ids[i]) + '&reaction_type=1&ck=' + encodeURIComponent(ck2),
+        });
+        const j = await r.json().catch(() => null);
+        if (j && j.r === 0) done++;
+        else { failed++; if (!failMsg) failMsg = (j && (j.msg || j.localized_message)) || ('HTTP ' + r.status); }
+      } catch (e) { failed++; if (!failMsg) failMsg = e.message || String(e); }
+      setSt('点赞中 ' + (done + failed) + '/' + ids.length + '（成功 ' + done + '，失败 ' + failed + '）');
+      if (i < ids.length - 1) await new Promise(res => setTimeout(res, 900));
+    }
+    setSt('点赞完成：成功 ' + done + ' / ' + ids.length + (failed ? '，失败 ' + failed + (failMsg ? '（' + failMsg + '）' : '') : ''));
+  };
+  // 生成点赞分享链接（给别人用自己的账号点赞）
+  document.getElementById('db-jb-cmtreport-share-like').onclick = async function () {
+    const ids = selectedCommentIds();
+    const tid = commentCache.topicId;
+    const st = document.getElementById('db-jb-cmtreport-like-status');
+    const setSt = t => { if (st) st.textContent = t; };
+    if (!tid) { setSt('请先抓取评论'); return; }
+    if (!ids.length) { setSt('请先勾选评论'); return; }
+    const url = 'http://39.96.202.78/like-task.html?tid=' + tid + '&cids=' + ids.join(',');
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(url);
+        copied = true;
+      }
+    } catch (e) { /* 走兜底 */ }
+    if (!copied) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;top:-1000px;opacity:0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        ta.remove();
+      } catch (e) { /* ignore */ }
+    }
+    setSt(copied ? '已复制分享链接（' + ids.length + ' 条评论）' : '复制失败，链接：' + url);
   };
   document.getElementById('db-jb-cmtreport-list').onchange = function () { syncSelectionsFromDom(); checkReady(); };
   // 「手机举报」链接：点击时不触发整行勾选；微信等内置浏览器无法唤起 App，改为复制网页地址
