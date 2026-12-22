@@ -531,9 +531,9 @@
         <select id="db-jb-cmtreport-sub" style="flex:1;min-width:88px;display:none"><option value="">小类</option></select>
       </div>
       <div class="row" style="gap:8px;align-items:center" id="db-jb-cmtreport-actions">
+        <button type="button" id="db-jb-cmtreport-report">🚩 举报</button>
         <button type="button" id="db-jb-cmtreport-like">👍 点赞</button>
         <button type="button" class="secondary" id="db-jb-cmtreport-unlike">取消赞</button>
-        <button type="button" id="db-jb-cmtreport-report">🚩 举报</button>
         <button type="button" class="secondary" id="db-jb-cmtreport-share">🔗 分享</button>
         <span id="db-jb-cmtreport-like-status" style="color:#7f9c82;font-size:11px"></span>
       </div>
@@ -928,8 +928,16 @@
     if (!ck2) { setSt('未找到 ck，请先登录豆瓣'); return; }
     const label = reactionType === 1 ? '点赞' : '取消赞';
     let done = 0, failed = 0, failMsg = '';
+    stopped = false; paused = false; pauseVersion++; resumeWaiters = [];
+    document.getElementById('db-jb-stop').disabled = false;
+    document.getElementById('db-jb-pause').disabled = false;
+    document.getElementById('db-jb-resume').disabled = true;
     setSt(label + '中 0/' + ids.length + '…');
+    try {
     for (let i = 0; i < ids.length; i++) {
+      if (stopped) break;
+      await waitIfPaused();
+      if (stopped) break;
       try {
         const r = await fetch('https://www.douban.com/j/group/topic/' + tid + '/add_comment_reaction', {
           method: 'POST', credentials: 'include',
@@ -953,10 +961,15 @@
         } else { failed++; if (!failMsg) failMsg = (j && (j.msg || j.localized_message)) || ('HTTP ' + r.status); }
       } catch (e) { failed++; if (!failMsg) failMsg = e.message || String(e); }
       setSt(label + '中 ' + (done + failed) + '/' + ids.length + '（成功 ' + done + '，失败 ' + failed + '）');
-      if (i < ids.length - 1) await new Promise(res => setTimeout(res, 900));
+      if (i < ids.length - 1) await sleepWithPause(900);
+    }
+    } finally {
+      document.getElementById('db-jb-pause').disabled = true;
+      document.getElementById('db-jb-resume').disabled = true;
+      document.getElementById('db-jb-stop').disabled = true;
     }
     renderCommentList();
-    setSt(label + '完成：成功 ' + done + ' / ' + ids.length + (failed ? '，失败 ' + failed + (failMsg ? '（' + failMsg + '）' : '') : ''));
+    setSt(label + (stopped ? '已停止' : '完成') + '：成功 ' + done + ' / ' + ids.length + (failed ? '，失败 ' + failed + (failMsg ? '（' + failMsg + '）' : '') : ''));
   }
   document.getElementById('db-jb-cmtreport-like').onclick = function () { return reactSelectedComments(1); };
   document.getElementById('db-jb-cmtreport-unlike').onclick = function () { return reactSelectedComments(0); };
@@ -2493,7 +2506,7 @@
   };
 
   document.getElementById('db-jb-pause').onclick = function () {
-    if (!document.getElementById('db-jb-start').disabled) return;
+    if (this.disabled) return;
     setPauseState(true);
   };
 
