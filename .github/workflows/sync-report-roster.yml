@@ -5,7 +5,7 @@ on:
     paths:
       - '.github/workflows/sync-report-roster.yml'
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
             echo "== trying $url"
             if curl -sS --max-time 40 --retry 2 --retry-delay 8 --retry-all-errors \
                  "$url" -o /tmp/roster.json ; then
-              if python3 -c "import json,sys;d=json.load(open('/tmp/roster.json'));sys.exit(0 if isinstance(d.get('roster'),dict) and d['roster'] else 1)" 2>/dev/null; then
+              if python3 -c "import json,sys;d=json.load(open('/tmp/roster.json'));sys.exit(0 if isinstance(d.get('revoked'),dict) else 1)" 2>/dev/null; then
                 echo "== success: $url"
                 head -c 200 /tmp/roster.json; echo
                 ok=1
